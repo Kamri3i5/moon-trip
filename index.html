@@ -94,6 +94,7 @@
             transition: 1.2s ease
         }
 
+        #intro.pre .kicker,
         #intro.ready .kicker {
             opacity: 1;
             transform: none
@@ -104,12 +105,48 @@
             filter: drop-shadow(0 18px 40px rgba(0, 0, 0, .65));
             opacity: 0;
             transform: translateY(26px) rotate(-1.5deg);
+            pointer-events: none;
             transition: opacity 1.2s ease .3s, transform 1.4s cubic-bezier(.2, .8, .2, 1) .3s
         }
 
         #intro.ready #ticket {
             opacity: 1;
-            transform: rotate(-1.5deg)
+            transform: rotate(-1.5deg);
+            pointer-events: auto
+        }
+
+        /* before the ticket: one touch to start the music (phones only allow sound after a touch) */
+        #tapgo {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 50%;
+            transform: translateY(-50%);
+            text-align: center;
+            font: 400 13px/1 Georgia, 'Times New Roman', serif;
+            letter-spacing: .32em;
+            color: rgba(225, 230, 255, .8);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .8s
+        }
+
+        #tapgo small {
+            display: block;
+            margin-top: 16px;
+            font: 400 10px/1 var(--mono);
+            letter-spacing: .22em;
+            color: rgba(210, 220, 255, .5)
+        }
+
+        #intro.pre #tapgo {
+            opacity: 1;
+            animation: pulse 2.4s ease-in-out infinite
+        }
+
+        #intro.ready #tapgo {
+            opacity: 0;
+            animation: none
         }
 
         .paper {
@@ -297,17 +334,6 @@
             }
         }
 
-        .snd-hint {
-            font: 400 10px/1 var(--mono);
-            letter-spacing: .22em;
-            color: rgba(210, 220, 255, .5);
-            opacity: 0;
-            transition: opacity 1s 1.4s
-        }
-
-        #intro.ready .snd-hint {
-            opacity: 1
-        }
 
         /* ---------- inside the rocket ---------- */
         #cabin {
@@ -814,7 +840,7 @@
                 <div class="tear"><span>ONE WAY · NO RETURN NEEDED</span><b>✂ pull</b></div>
             </div>
         </div>
-        <div class="snd-hint">🔊 sound on</div>
+        <div id="tapgo">touch to board ☾<small>🔊 sound on</small></div>
     </div>
 
     <div id="log"></div>
@@ -944,10 +970,11 @@
         }
         const CHORDS = [[146.83, 220, 329.63, 369.99, 554.37], [123.47, 185, 293.66, 440, 554.37], [98, 146.83, 246.94, 369.99, 587.33], [110, 164.81, 277.18, 329.63, 493.88]];
         const PENTA = [587.33, 659.25, 739.99, 880, 987.77, 1174.66, 1318.5];
-        let padIdx = 0, padTimer = null, padLevel = 0.6;
+        let padIdx = 0, padTimer = null, padLevel = 1;
         function padChord() {
             if (!AU.ctx) return;
-            const c = AU.ctx, t0 = anow(), dur = 10;
+            const c = AU.ctx, t0 = anow(), dur = 10, chord = CHORDS[padIdx % CHORDS.length];
+            for (let i = 0; i < 3; i++) bell(chord[2 + i] * 2, 0.028 * padLevel, 0.8 + i * 2.1 + Math.random() * 0.6);   // a soft music-box line on top
             const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1000;
             const g = c.createGain();
             g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(0.03 * padLevel, t0 + 3.2);
@@ -982,8 +1009,20 @@
             sparkle: () => { for (let i = 0; i < 5; i++) bell(PENTA[(i * 2 + 1) % PENTA.length] * 2, 0.035, i * 0.11); },
         };
         document.addEventListener('visibilitychange', () => { if (!AU.ctx) return; if (document.hidden) AU.ctx.suspend(); else AU.ctx.resume(); });
+        // Phones allow sound only from a real touch (on lifting the finger, not on touching down).
+        // So every touch event tries to wake the audio up, and the music starts with the first one.
+        function unlock(e) {
+            if (e && e.type === 'pointerdown') AU.downRunning = !!AU.ctx && AU.ctx.state === 'running';
+            auInit();
+            if (!AU.ctx) return;
+            if (AU.ctx.state !== 'running') AU.ctx.resume();
+            try { const s = AU.ctx.createBufferSource(); s.buffer = AU.ctx.createBuffer(1, 1, 22050); s.connect(AU.ctx.destination); s.start(0); } catch (err) { }
+            padStart();
+        }
+        for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, unlock, { capture: true, passive: true });
         $('snd').addEventListener('click', e => {
-            e.stopPropagation(); auInit(); AU.on = !AU.on;
+            e.stopPropagation();
+            AU.on = AU.downRunning ? !AU.on : true;   // if this tap is what woke the sound up, keep it on
             if (AU.out) AU.out.gain.setTargetAtTime(AU.on ? 1 : 0, anow(), 0.1);
             $('snd').textContent = AU.on ? '🔊' : '🔇';
         });
@@ -1678,7 +1717,7 @@ void main(){
 
         // ---------- 0. the ticket ----------
         S.ticket = {
-            enter() { setTimeout(() => $('intro').classList.add('ready'), 400); },
+            enter() { setTimeout(() => $('intro').classList.add('pre'), 400); },
             update() {
                 mode = 'launch'; alt = 0; ign = 0; lift = 0; starVis = 0.55; warp = 0;
                 moonP = [Math.min(asp * 0.56, asp - 0.22), 0.8];
@@ -1872,11 +1911,22 @@ void main(){
             clearTimeout(logoTimer); logoTimer = setTimeout(() => logoTaps = 0, 2000);
             if (++logoTaps === 3 && !vip) { vip = true; $('stamp').classList.add('on'); toast('upgrade unlocked: VIP ✦\n(the moon insisted)', 4); bell(1174.66, 0.1); bell(1760, 0.06, 0.12); }
         });
+        // the first touch anywhere: music starts and the ticket slides in
+        let opened = false;
+        function openTicket() {
+            if (opened || scene !== 'ticket') return;
+            opened = true;
+            $('intro').classList.add('ready'); $('snd').style.display = 'flex';
+            sfx.sparkle();
+        }
+        addEventListener('pointerup', openTicket);
+        addEventListener('click', openTicket);
         let torn = false, drag = null;
         const stub = $('stub');
         function tear() {
             if (torn) return; torn = true; drag = null;
             auInit(); sfx.tear();
+            stub.style.transition = '';
             stub.classList.add('gone');
             setTimeout(() => $('intro').classList.add('leave'), 450);
             setTimeout(() => { $('intro').style.display = 'none'; go(GL_OK ? 'launch' : 'finale'); }, 1500);
@@ -1892,10 +1942,11 @@ void main(){
             const dx = e.clientX - drag.x, dy = e.clientY - drag.y, d = Math.hypot(dx, Math.max(0, dy));
             drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
             stub.style.transform = `translate(${dx * 0.5}px, ${Math.max(0, dy)}px) rotate(${dx * 0.04 + Math.max(0, dy) * 0.04}deg)`;
-            if (d > 80) tear();
+            drag.far = d > 70;   // it tears when the finger lets go: that is the moment phones allow sound
         });
         const endDrag = () => {
             if (!drag || torn) return;
+            if (drag.far) { tear(); return; }
             const m = drag.moved, bar = drag.onBar; drag = null;
             stub.style.transition = ''; stub.style.transform = '';
             if (m < 8) {
